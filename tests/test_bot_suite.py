@@ -1110,5 +1110,143 @@ class TestStoreRecoveryAndResilience(unittest.TestCase):
             clear_session_valid_marker("oxxo")
 
 
+class TestStoreCategorySizing(unittest.TestCase):
+    def test_zara_clothing_tops_and_bottoms_only_match_xs_s(self):
+        from core.sizing import resolve_product_sizes
+
+        # Zara üst giyim -> XS, S
+        cat, targets, matched = resolve_product_sizes(
+            "zara",
+            name="BOT YAKA TRİKO KAZAK",
+            url="https://www.zara.com/tr/tr/bot-yaka-triko-kazak-p01234567.html",
+            all_sizes=["XXS", "XS", "S", "M", "L"],
+            in_stock_sizes=["XXS", "S", "M"],
+        )
+        self.assertEqual(cat, "tops")
+        self.assertEqual(targets, ["XS", "S"])
+        self.assertEqual(matched, ["S"])
+
+        # Zara sayısal pantolon -> 34/36/38 olsa bile Zara alt giyimde yalnız XS/S aranır
+        cat, targets, matched = resolve_product_sizes(
+            "zara",
+            name="YÜKSEK BEL GENİŞ PAÇA PANTOLON",
+            url="https://www.zara.com/tr/tr/yuksek-bel-pantolon-p09876543.html",
+            all_sizes=["32", "34", "36", "38", "40"],
+            in_stock_sizes=["34", "36", "38"],
+        )
+        self.assertEqual(cat, "pants")
+        self.assertEqual(targets, ["XS", "S"])
+        self.assertEqual(matched, [])
+
+    def test_zara_shoes_match_only_37_and_38(self):
+        from core.sizing import resolve_product_sizes
+
+        # Ayakkabı beden skalası (35..41) -> yalnız 37, 38; 36 ve 37.5 eşleşmez
+        cat, targets, matched = resolve_product_sizes(
+            "zara",
+            name="DERİ LOAFER",
+            url="https://www.zara.com/tr/tr/deri-loafer-p11223344.html",
+            all_sizes=["35", "36", "37", "37.5", "38", "39", "40"],
+            in_stock_sizes=["36", "37.5", "38"],
+        )
+        self.assertEqual(cat, "shoes")
+        self.assertEqual(targets, ["37", "38"])
+        self.assertEqual(matched, ["38"])
+
+        # CM notlu ayakkabı butonu ("37 - 24 CM") -> 24 bel ölçüsü sanılmamalı
+        cat, targets, matched = resolve_product_sizes(
+            "zara",
+            name="SİVRİ BURUNLU KISA TOPUKLU",
+            url="https://www.zara.com/tr/tr/sivri-burunlu-p11223345.html",
+            all_sizes=["36 - 23 CM", "37 - 24 CM", "38 - 24.6 CM", "39 - 25 CM"],
+            in_stock_sizes=["37 - 24 CM"],
+        )
+        self.assertEqual(cat, "shoes")
+        self.assertEqual(matched, ["37"])
+
+    def test_mango_tops_pants_and_shoes_rules(self):
+        from core.sizing import resolve_product_sizes
+
+        # Mango üst -> XXS, XS, S (denim ceket pantolon sayılmamalı)
+        cat, targets, matched = resolve_product_sizes(
+            "mango",
+            name="Cepli denim ceket",
+            url="https://shop.mango.com/tr/tr/p/kadin/ceketler/cepli-denim-ceket_12345",
+            all_sizes=["XXS", "XS", "S", "M", "L"],
+            in_stock_sizes=["XXS", "M"],
+        )
+        self.assertEqual(cat, "tops")
+        self.assertEqual(targets, ["XXS", "XS", "S"])
+        self.assertEqual(matched, ["XXS"])
+
+        # Mango pantolon -> 32, 34, 36 (38 kesinlikle eşleşmemeli!)
+        cat, targets, matched = resolve_product_sizes(
+            "mango",
+            name="Yüksek bel düz kesim jean",
+            url="https://shop.mango.com/tr/tr/p/kadin/jeanler/duz/yuksek-bel-jean_12345",
+            all_sizes=["32", "34", "36", "38", "40"],
+            in_stock_sizes=["38", "40"],
+        )
+        self.assertEqual(cat, "pants")
+        self.assertEqual(targets, ["32", "34", "36"])
+        self.assertEqual(matched, [])
+
+        cat, targets, matched = resolve_product_sizes(
+            "mango",
+            name="Pileli kumaş pantolon",
+            url="https://shop.mango.com/tr/tr/p/kadin/pantolonlar/pileli-pantolon_555",
+            all_sizes=["32", "34", "36", "38", "40"],
+            in_stock_sizes=["32", "36", "38"],
+        )
+        self.assertEqual(cat, "pants")
+        self.assertEqual(matched, ["32", "36"])
+
+        # Mango harf bedenli lastikli pantolon -> yalnız harf varsa XXS/XS/S'e düşer
+        cat, targets, matched = resolve_product_sizes(
+            "mango",
+            name="Lastikli keten pantolon",
+            url="https://shop.mango.com/tr/tr/p/kadin/pantolonlar/keten-pantolon_777",
+            all_sizes=["XXS", "XS", "S", "M", "L"],
+            in_stock_sizes=["XS", "M"],
+        )
+        self.assertEqual(cat, "pants")
+        self.assertEqual(targets, ["XXS", "XS", "S"])
+        self.assertEqual(matched, ["XS"])
+
+        # Mango ayakkabı -> yalnız 37, 38 (36 pantolon bedeniyle karışmamalı!)
+        cat, targets, matched = resolve_product_sizes(
+            "mango",
+            name="Sivri burunlu deri babet",
+            url="https://shop.mango.com/tr/tr/p/kadin/ayakkabi/babet/deri-babet_999",
+            all_sizes=["35", "36", "37", "38", "39", "40"],
+            in_stock_sizes=["36", "39"],
+        )
+        self.assertEqual(cat, "shoes")
+        self.assertEqual(targets, ["37", "38"])
+        self.assertEqual(matched, [])
+
+        cat, targets, matched = resolve_product_sizes(
+            "mango",
+            name="Sivri burunlu deri babet",
+            url="https://shop.mango.com/tr/tr/p/kadin/ayakkabi/babet/deri-babet_999",
+            all_sizes=["35", "36", "37", "38", "39", "40"],
+            in_stock_sizes=["36", "37", "38"],
+        )
+        self.assertEqual(cat, "shoes")
+        self.assertEqual(matched, ["37", "38"])
+
+    def test_oxxo_keeps_default_target_sizes(self):
+        from core.sizing import resolve_product_sizes
+
+        _, targets, matched = resolve_product_sizes(
+            "oxxo",
+            name="Basic Tişört",
+            all_sizes=["XS", "S", "M", "34", "36"],
+            in_stock_sizes=["34", "M"],
+        )
+        self.assertEqual(targets, ["S", "XS", "34", "36"])
+        self.assertEqual(matched, ["34"])
+
+
 if __name__ == "__main__":
     unittest.main()

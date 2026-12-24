@@ -236,6 +236,11 @@ jobs:
           REFRESH_INTERVAL: ${{ vars.REFRESH_INTERVAL || '30' }}
           MAX_ALERTS_PER_WAVE: ${{ vars.MAX_ALERTS_PER_WAVE || '3' }}
           TARGET_SIZES: ${{ vars.TARGET_SIZES || 'S,XS,34,36' }}
+          ZARA_CLOTHING_SIZES: ${{ vars.ZARA_CLOTHING_SIZES || 'XS,S' }}
+          ZARA_SHOE_SIZES: ${{ vars.ZARA_SHOE_SIZES || '37,38' }}
+          MANGO_TOP_SIZES: ${{ vars.MANGO_TOP_SIZES || 'XXS,XS,S' }}
+          MANGO_PANTS_SIZES: ${{ vars.MANGO_PANTS_SIZES || '32,34,36' }}
+          MANGO_SHOE_SIZES: ${{ vars.MANGO_SHOE_SIZES || '37,38' }}
           PYTHONUNBUFFERED: "1"
           HOME_PROXY_URL: ${{ matrix.store != 'oxxo' && secrets.HOME_PROXY_URL || '' }}
         run: |

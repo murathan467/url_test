@@ -10,7 +10,6 @@ from config import (
     MANGO_FAVORITES_URL,
     MANGO_LOGIN_URL,
     REFRESH_INTERVAL,
-    TARGET_SIZES,
 )
 from core.browser import (
     cleanup_owned_playwright,
@@ -26,6 +25,7 @@ from core.browser import (
 )
 from core.notifier import StockWaveNotifier, send_telegram_message
 from core.session import clear_session_valid_marker, save_store_session
+from core.sizing import CATEGORY_LABELS_TR, resolve_product_sizes
 
 OUTAGE_ALERT_THRESHOLD = 10
 MAX_CONSECUTIVE_ERRORS = 12
@@ -662,8 +662,7 @@ async def _wait_for_mango_product_ready(tab: Page, timeout_ms: int = 9000) -> st
 async def _open_and_check_tab(
     context: BrowserContext, product: dict, sem: asyncio.Semaphore
 ) -> tuple[str, dict | None]:
-    """Open Mango product in a new tab (bounded by sem); require BOTH discount and TARGET_SIZES stock."""
-    target_upper = [str(s).upper() for s in TARGET_SIZES]
+    """Open Mango product in a new tab (bounded by sem); require BOTH discount and category-aware sizes."""
     async with sem:
         tab: Page | None = None
         try:
@@ -676,13 +675,27 @@ async def _open_and_check_tab(
 
             info = await tab.evaluate(
                 """
-                (targetSizes) => {
+                () => {
                     const normFold = (s) => (s || "").replace(/[İIı]/g, "i").toLowerCase().replace(/\\u0307/g, "");
-                    const info = { sizes: [], oldPrice: "", newPrice: "", hasDiscount: false, name: "" };
+                    const info = {
+                        allSizes: [],
+                        inStockSizes: [],
+                        oldPrice: "",
+                        newPrice: "",
+                        hasDiscount: false,
+                        name: "",
+                        url: window.location.href || "",
+                        breadcrumb: "",
+                    };
 
                     try {
                         const titleEl = document.querySelector('h1[class*="ProductDetail_title"], h1');
                         if (titleEl) info.name = titleEl.innerText.trim();
+
+                        const crumbEl = document.querySelector(
+                            'nav[aria-label*="breadcrumb" i], ol[class*="Breadcrumb"], [class*="breadcrumb" i]'
+                        );
+                        if (crumbEl) info.breadcrumb = crumbEl.innerText.trim();
 
                         const allSrOnly = document.querySelectorAll('div[class*="Price_container"] span[class*="srOnly"]');
                         allSrOnly.forEach(span => {
@@ -717,6 +730,10 @@ async def _open_and_check_tab(
                         const sizeSpan = btn.querySelector('span[class*="SizeItemContent_sizeInfo"] span:first-child');
                         const text = sizeSpan ? sizeSpan.innerText.trim().toUpperCase() : btn.innerText.trim().toUpperCase();
                         const fullLow = normFold(btn.innerText);
+                        const sizeVal = text.split("\\n")[0].trim();
+                        if (sizeVal) {
+                            info.allSizes.push(sizeVal);
+                        }
 
                         const isOutOfStock =
                             (btn.className && btn.className.includes("Unavailable")) ||
@@ -730,25 +747,28 @@ async def _open_and_check_tab(
                             fullLow.includes("not available") ||
                             (btn.querySelector('span[class*="SizeItemContent_meta"]') !== null && fullLow.includes("değil"));
 
-                        if (!isOutOfStock) {
-                            const sizeVal = text.split("\\n")[0].trim();
-                            for (const t of targetSizes) {
-                                if (sizeVal === t || new RegExp("\\\\b" + t + "\\\\b", "i").test(sizeVal)) {
-                                    info.sizes.push(t);
-                                    break;
-                                }
-                            }
+                        if (!isOutOfStock && sizeVal) {
+                            info.inStockSizes.push(sizeVal);
                         }
                     });
 
-                    info.sizes = [...new Set(info.sizes)];
+                    info.allSizes = [...new Set(info.allSizes)];
+                    info.inStockSizes = [...new Set(info.inStockSizes)];
                     return info;
                 }
-                """,
-                target_upper,
+                """
+            ) or {}
+
+            category, _targets, matched_sizes = resolve_product_sizes(
+                "mango",
+                name=info.get("name") or product.get("name", ""),
+                url=info.get("url") or product.get("url", ""),
+                breadcrumb=info.get("breadcrumb", ""),
+                all_sizes=info.get("allSizes", []),
+                in_stock_sizes=info.get("inStockSizes", []),
             )
 
-            if info and info.get("hasDiscount") and info.get("sizes"):
+            if info and info.get("hasDiscount") and matched_sizes:
                 item = dict(product)
                 if info.get("name"):
                     item["name"] = info["name"]
@@ -757,8 +777,11 @@ async def _open_and_check_tab(
                 if info.get("newPrice"):
                     item["newPrice"] = info["newPrice"]
                 item["hasDiscount"] = True
-                item["available_sizes"] = info["sizes"]
-                print(f"  ✅ {item['name']} -> Hedef Bedenler: {', '.join(item['available_sizes'])}")
+                item["available_sizes"] = matched_sizes
+                cat_label = CATEGORY_LABELS_TR.get(category, category)
+                print(
+                    f"  ✅ {item['name']} [{cat_label}] -> Hedef Bedenler: {', '.join(item['available_sizes'])}"
+                )
                 return "match", item
             return "ok", None
         except Exception as exc:

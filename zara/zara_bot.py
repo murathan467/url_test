@@ -7,7 +7,6 @@ from config import (
     COMMON_PASSWORD,
     ERROR_COOLDOWN,
     REFRESH_INTERVAL,
-    TARGET_SIZES,
     ZARA_FAVORITES_URL,
     ZARA_HOME_URL,
     ZARA_LOGIN_URL,
@@ -22,6 +21,7 @@ from core.browser import (
 )
 from core.notifier import StockWaveNotifier, send_telegram_message
 from core.session import clear_session_valid_marker, save_store_session
+from core.sizing import CATEGORY_LABELS_TR, resolve_product_sizes
 
 PAGE_RECYCLE_INTERVAL_CYCLES = 60
 SESSION_SAVE_INTERVAL_SECONDS = 900
@@ -953,8 +953,7 @@ async def _extract_stock_and_discounted_items(page: Page) -> dict:
 async def _open_and_check_tab(
     context: BrowserContext, product: dict, sem: asyncio.Semaphore
 ) -> tuple[str, dict | None]:
-    """Open product page in a new tab (bounded by sem) and check TARGET_SIZES availability."""
-    target_upper = [str(s).upper() for s in TARGET_SIZES]
+    """Open product page in a new tab (bounded by sem) and check category-aware Zara sizes."""
     async with sem:
         tab: Page | None = None
         try:
@@ -982,12 +981,16 @@ async def _open_and_check_tab(
             except Exception:
                 pass
 
-            sizes = await tab.evaluate(
+            page_info = await tab.evaluate(
                 """
-                (targetSizes) => {
+                () => {
                     const normLower = (s) => (s || "").replace(/İ/g, "i").toLowerCase().replace(/\\u0307/g, "");
-                    const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&");
-                    const found = [];
+                    const allSizes = [];
+                    const inStockSizes = [];
+                    const titleEl = document.querySelector('h1.product-detail-info__header-name, h1');
+                    const crumbEl = document.querySelector(
+                        'nav[aria-label*="breadcrumb" i], .product-detail-breadcrumbs, [data-qa-qualifier*="breadcrumb"]'
+                    );
                     const buttons = document.querySelectorAll(
                         'button.size-selector-sizes-size__button, li.size-selector-list__item, button[data-qa-action*="size"]'
                     );
@@ -996,36 +999,50 @@ async def _open_and_check_tab(
                         const lowerTxt = normLower(rawTxt);
                         const qaAction = (btn.getAttribute("data-qa-action") || "").toLowerCase();
                         const cls = typeof btn.className === "string" ? btn.className.toLowerCase() : "";
+                        let sizeName = rawTxt.split("\\n")[0].trim().toUpperCase();
+                        const lbl = btn.querySelector(".size-selector-sizes-size__label-content");
+                        if (lbl && lbl.innerText.trim()) {
+                            sizeName = lbl.innerText.trim().toUpperCase();
+                        }
+                        if (sizeName) {
+                            allSizes.push(sizeName);
+                        }
                         const isOut = lowerTxt.includes("tükendi") || lowerTxt.includes("benzer") ||
                                       lowerTxt.includes("coming soon") || btn.hasAttribute("disabled") ||
                                       btn.getAttribute("aria-disabled") === "true" ||
                                       qaAction === "size-out-of-stock" ||
                                       cls.includes("out-of-stock");
-                        if (!isOut) {
-                            let sizeName = rawTxt.split("\\n")[0].trim().toUpperCase();
-                            const lbl = btn.querySelector(".size-selector-sizes-size__label-content");
-                            if (lbl && lbl.innerText.trim()) {
-                                sizeName = lbl.innerText.trim().toUpperCase();
-                            }
-
-                            for (const t of targetSizes) {
-                                if (sizeName === t || new RegExp("\\\\b" + escapeRegExp(t) + "\\\\b", "i").test(sizeName)) {
-                                    found.push(t);
-                                    break;
-                                }
-                            }
+                        if (!isOut && sizeName) {
+                            inStockSizes.push(sizeName);
                         }
                     });
-                    return [...new Set(found)];
+                    return {
+                        name: titleEl ? titleEl.innerText.trim() : "",
+                        url: window.location.href || "",
+                        breadcrumb: crumbEl ? crumbEl.innerText.trim() : "",
+                        allSizes: [...new Set(allSizes)],
+                        inStockSizes: [...new Set(inStockSizes)],
+                    };
                 }
-                """,
-                target_upper,
-            ) or []
+                """
+            ) or {}
+
+            category, _targets, sizes = resolve_product_sizes(
+                "zara",
+                name=page_info.get("name") or product.get("name", ""),
+                url=page_info.get("url") or product.get("url", ""),
+                breadcrumb=page_info.get("breadcrumb", ""),
+                all_sizes=page_info.get("allSizes", []),
+                in_stock_sizes=page_info.get("inStockSizes", []),
+            )
 
             if sizes:
                 item = dict(product)
                 item["available_sizes"] = sizes
-                print(f"  ✅ {item['name']} -> Hedef Bedenler: {', '.join(sizes)}")
+                cat_label = CATEGORY_LABELS_TR.get(category, category)
+                print(
+                    f"  ✅ {item['name']} [{cat_label}] -> Hedef Bedenler: {', '.join(sizes)}"
+                )
                 return "match", item
             return "ok", None
         except Exception as exc:

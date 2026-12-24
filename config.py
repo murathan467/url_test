@@ -65,8 +65,20 @@ ERROR_COOLDOWN = int(os.getenv("ERROR_COOLDOWN", "120"))
 MAX_RUN_MINUTES = int(os.getenv("MAX_RUN_MINUTES", "345"))
 
 # ─── Beden Filtresi ─────────────────────────────────────────
-TARGET_SIZES = [
-    s.strip().upper()
-    for s in os.getenv("TARGET_SIZES", "S,XS,34,36").split(",")
-    if s.strip()
-]
+def _parse_size_list(env_key: str, default: str) -> list[str]:
+    """Parse a comma-separated size env var into normalized uppercase tokens."""
+    return [
+        s.strip().upper()
+        for s in os.getenv(env_key, default).split(",")
+        if s.strip()
+    ]
+
+
+TARGET_SIZES = _parse_size_list("TARGET_SIZES", "S,XS,34,36")
+
+ZARA_CLOTHING_SIZES = _parse_size_list("ZARA_CLOTHING_SIZES", "XS,S")
+ZARA_SHOE_SIZES = _parse_size_list("ZARA_SHOE_SIZES", "37,38")
+
+MANGO_TOP_SIZES = _parse_size_list("MANGO_TOP_SIZES", "XXS,XS,S")
+MANGO_PANTS_SIZES = _parse_size_list("MANGO_PANTS_SIZES", "32,34,36")
+MANGO_SHOE_SIZES = _parse_size_list("MANGO_SHOE_SIZES", "37,38")
