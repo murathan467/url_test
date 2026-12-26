@@ -1,15 +1,20 @@
 import asyncio
+from collections.abc import Callable
+from datetime import datetime, timezone
+import html
 import json
 import os
 import random
+import re
 from urllib.parse import unquote, urlparse
 from patchright.async_api import Browser, BrowserContext, Locator, Page, Playwright
-from config import get_storage_state_path
+from config import SCRIPT_DIR, get_storage_state_path
 
 
 _ALLOWED_PROXY_SCHEMES = {"http", "https", "socks5", "socks5h", "socks4"}
 _ACTIVE_PLAYWRIGHT_BY_STORE: dict[str, Playwright] = {}
 _OWNED_PLAYWRIGHT_BY_STORE: dict[str, Playwright] = {}
+ERROR_SCREENSHOTS_DIR = os.path.join(SCRIPT_DIR, ".error_screenshots")
 
 
 def compute_cycle_sleep(
@@ -318,3 +323,86 @@ async def scroll_page_to_bottom(
         await page.evaluate("window.scrollTo(0, 0)")
     except Exception:
         pass
+
+
+def _sanitize_screenshot_token(value: str, fallback: str = "error") -> str:
+    """Normalize a store or reason label for safe cross-platform PNG filenames."""
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", (value or "").strip()).strip("_").lower()
+    return cleaned[:40] or fallback
+
+
+async def capture_error_screenshot(
+    page: Page | None,
+    store_name: str,
+    reason: str = "error",
+    timeout_sec: float = 10.0,
+    output_dir: str | None = None,
+) -> str | None:
+    """Capture the visible browser viewport into .error_screenshots/ without raising on failure."""
+    if page is None:
+        return None
+    screenshot_fn = getattr(page, "screenshot", None)
+    if not callable(screenshot_fn):
+        return None
+    try:
+        is_closed_fn = getattr(page, "is_closed", None)
+        if callable(is_closed_fn) and is_closed_fn():
+            return None
+    except Exception:
+        return None
+
+    target_dir = output_dir or ERROR_SCREENSHOTS_DIR
+    store_tok = _sanitize_screenshot_token(store_name, "store")
+    reason_tok = _sanitize_screenshot_token(reason, "error")
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    out_path = os.path.join(target_dir, f"{store_tok}_{reason_tok}_{ts}.png")
+
+    try:
+        os.makedirs(target_dir, exist_ok=True)
+        await asyncio.wait_for(
+            screenshot_fn(path=out_path, full_page=False),
+            timeout=timeout_sec,
+        )
+        if os.path.isfile(out_path) and os.path.getsize(out_path) > 0:
+            print(f"[{store_name.upper()}] Hata ekran görüntüsü kaydedildi: {out_path}")
+            return out_path
+    except Exception as exc:
+        print(f"[UYARI] [{store_name.upper()}] Hata ekran görüntüsü alınamadı: {exc}")
+    return None
+
+
+async def notify_error_with_screenshot(
+    page: Page | None,
+    store_name: str,
+    reason: str,
+    message: str,
+    text_sender: Callable[[str], bool] | None = None,
+    photo_sender: Callable[[str, str], bool] | None = None,
+    output_dir: str | None = None,
+) -> str | None:
+    """Save an error screenshot for GitHub artifacts and send it via Telegram (falling back to text)."""
+    from core.notifier import send_telegram_message, send_telegram_photo
+
+    send_text = text_sender or send_telegram_message
+    send_photo = photo_sender or send_telegram_photo
+
+    screenshot_path = await capture_error_screenshot(
+        page, store_name, reason=reason, output_dir=output_dir
+    )
+
+    if screenshot_path:
+        caption = message
+        try:
+            page_url = (getattr(page, "url", "") or "").strip()
+            if page_url and page_url != "about:blank":
+                caption = f"{message}\n🔗 {html.escape(page_url)}"
+        except Exception:
+            pass
+        try:
+            if send_photo(screenshot_path, caption):
+                return screenshot_path
+        except Exception as exc:
+            print(f"[UYARI] [{store_name.upper()}] Ekran görüntüsü Telegram'a gönderilemedi: {exc}")
+
+    send_text(message)
+    return screenshot_path

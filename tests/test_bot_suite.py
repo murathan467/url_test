@@ -1248,5 +1248,147 @@ class TestStoreCategorySizing(unittest.TestCase):
         self.assertEqual(matched, ["34"])
 
 
+class TestErrorScreenshots(unittest.TestCase):
+    def test_capture_error_screenshot_saves_png_and_handles_closed_page(self):
+        from core.browser import capture_error_screenshot
+
+        class _ShotPage:
+            def __init__(self, closed: bool = False):
+                self._closed = closed
+                self.url = "https://shop.mango.com/tr/tr/favorites"
+
+            def is_closed(self):
+                return self._closed
+
+            async def screenshot(self, path: str, full_page: bool = False):
+                with open(path, "wb") as f:
+                    f.write(b"\x89PNG\r\n\x1a\nfakepng")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = asyncio.run(
+                capture_error_screenshot(
+                    _ShotPage(closed=False),
+                    "mango",
+                    reason="startup blocked!",
+                    output_dir=tmp,
+                )
+            )
+            self.assertIsNotNone(path)
+            assert path is not None
+            self.assertTrue(os.path.isfile(path))
+            self.assertTrue(os.path.basename(path).startswith("mango_startup_blocked_"))
+
+            closed_path = asyncio.run(
+                capture_error_screenshot(
+                    _ShotPage(closed=True),
+                    "mango",
+                    reason="closed",
+                    output_dir=tmp,
+                )
+            )
+            self.assertIsNone(closed_path)
+
+    def test_notify_error_with_screenshot_sends_photo_or_falls_back_to_text(self):
+        from core.browser import notify_error_with_screenshot
+
+        class _ShotPage:
+            url = "https://shop.mango.com/tr/tr/favorites"
+
+            def is_closed(self):
+                return False
+
+            async def screenshot(self, path: str, full_page: bool = False):
+                with open(path, "wb") as f:
+                    f.write(b"\x89PNG\r\n\x1a\nfakepng")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            photo_calls = []
+            text_calls = []
+            saved = asyncio.run(
+                notify_error_with_screenshot(
+                    _ShotPage(),
+                    "mango",
+                    "startup_blocked",
+                    "🚨 Mango oturumu açılamadı",
+                    text_sender=lambda m: text_calls.append(m) or True,
+                    photo_sender=lambda p, c: photo_calls.append((p, c)) or True,
+                    output_dir=tmp,
+                )
+            )
+            self.assertIsNotNone(saved)
+            self.assertEqual(len(photo_calls), 1)
+            self.assertEqual(len(text_calls), 0)
+            self.assertIn("https://shop.mango.com/tr/tr/favorites", photo_calls[0][1])
+
+            # Photo fails -> must fall back to text alert so notification is never lost
+            text_calls.clear()
+            asyncio.run(
+                notify_error_with_screenshot(
+                    _ShotPage(),
+                    "mango",
+                    "photo_fail",
+                    "🚨 Mango oturumu açılamadı",
+                    text_sender=lambda m: text_calls.append(m) or True,
+                    photo_sender=lambda p, c: False,
+                    output_dir=tmp,
+                )
+            )
+            self.assertEqual(text_calls, ["🚨 Mango oturumu açılamadı"])
+
+            # No screenshot capability -> must fall back to text alert
+            text_calls.clear()
+            asyncio.run(
+                notify_error_with_screenshot(
+                    None,
+                    "mango",
+                    "no_page",
+                    "🚨 Mango oturumu açılamadı",
+                    text_sender=lambda m: text_calls.append(m) or True,
+                    photo_sender=lambda p, c: True,
+                    output_dir=tmp,
+                )
+            )
+            self.assertEqual(text_calls, ["🚨 Mango oturumu açılamadı"])
+
+    def test_send_telegram_photo_truncates_caption_and_retries_plain_on_400(self):
+        import core.notifier as notifier
+
+        class _FakeResp:
+            def __init__(self, code: int, text: str = ""):
+                self.status_code = code
+                self.text = text
+
+        posted = []
+
+        def fake_post(url, data=None, files=None, timeout=20):
+            posted.append((url, dict(data or {})))
+            if len(posted) == 1:
+                return _FakeResp(400, "Bad Request: can't parse entities")
+            return _FakeResp(200, "ok")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            img_path = os.path.join(tmp, "err.png")
+            with open(img_path, "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\nfakepng")
+
+            with patch.object(notifier, "TELEGRAM_TOKEN", "tok"), patch.object(
+                notifier, "TELEGRAM_CHAT_ID", "12345"
+            ), patch.object(notifier.requests, "post", side_effect=fake_post):
+                ok = notifier.send_telegram_photo(img_path, caption="x" * 1500)
+                self.assertTrue(ok)
+                self.assertEqual(len(posted), 2)
+                self.assertEqual(posted[0][1].get("parse_mode"), "HTML")
+                self.assertNotIn("parse_mode", posted[1][1])
+                self.assertLessEqual(len(posted[0][1]["caption"]), notifier.TELEGRAM_CAPTION_MAX_LEN)
+
+    def test_tracker_workflow_uploads_error_screenshots_artifact(self):
+        wf_path = os.path.join(SCRIPT_DIR, ".github", "workflows", "tracker.yml")
+        with open(wf_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("actions/upload-artifact@v4", content)
+        self.assertIn(".error_screenshots/", content)
+        self.assertIn("if-no-files-found: ignore", content)
+
+
 if __name__ == "__main__":
     unittest.main()

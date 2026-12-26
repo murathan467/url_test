@@ -6,6 +6,7 @@ __pycache__/
 *.log
 error_log.txt
 debug_*.png
+.error_screenshots/
 *_storage_state.json
 *_storage_state.b64
 .session_cache/

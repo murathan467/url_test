@@ -1,9 +1,11 @@
 import html
+import os
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import requests
 from config import TELEGRAM_TOKEN, TELEGRAM_CHAT_ID, MAX_ALERTS_PER_WAVE
 
 TELEGRAM_MAX_LEN = 4000
+TELEGRAM_CAPTION_MAX_LEN = 1024
 _VARIANT_QUERY_KEYS = {"c", "v1", "color", "colorid", "colour", "renk"}
 
 
@@ -78,6 +80,50 @@ def send_telegram_message(message: str) -> bool:
             print(f"[Telegram] Bağlantı hatası: {exc}")
             all_ok = False
     return all_ok
+
+
+def send_telegram_photo(image_path: str, caption: str = "") -> bool:
+    """Send a PNG/JPEG screenshot to Telegram with a bounded caption."""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        print("[Telegram] Token veya Chat ID eksik, ekran görüntüsü gönderilmedi.")
+        return False
+
+    if not image_path or not os.path.isfile(image_path):
+        print(f"[Telegram] Ekran görüntüsü dosyası bulunamadı: {image_path}")
+        return False
+
+    safe_caption = (caption or "").strip()
+    if len(safe_caption) > TELEGRAM_CAPTION_MAX_LEN:
+        safe_caption = safe_caption[: TELEGRAM_CAPTION_MAX_LEN - 3].rstrip() + "..."
+
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendPhoto"
+    filename = os.path.basename(image_path)
+
+    for use_html in (True, False):
+        data: dict[str, str] = {"chat_id": str(TELEGRAM_CHAT_ID)}
+        if safe_caption:
+            data["caption"] = safe_caption
+            if use_html:
+                data["parse_mode"] = "HTML"
+        try:
+            with open(image_path, "rb") as img_file:
+                resp = requests.post(
+                    url,
+                    data=data,
+                    files={"photo": (filename, img_file, "image/png")},
+                    timeout=20,
+                )
+            if resp.status_code == 200:
+                print(f"[Telegram] Ekran görüntüsü gönderildi ({filename}).")
+                return True
+            if use_html and resp.status_code == 400:
+                continue
+            print(f"[Telegram] Fotoğraf gönderme hatası: {resp.status_code} - {resp.text}")
+            return False
+        except Exception as exc:
+            print(f"[Telegram] Fotoğraf bağlantı hatası: {exc}")
+            return False
+    return False
 
 
 class StockWaveNotifier:

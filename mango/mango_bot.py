@@ -18,6 +18,7 @@ from core.browser import (
     compute_cycle_sleep,
     human_type,
     is_target_closed_error,
+    notify_error_with_screenshot,
     page_diagnostics,
     relaunch_store_browser,
     safe_goto,
@@ -841,7 +842,13 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
             ok, reason = False, "network_error"
 
         if not ok:
-            send_telegram_message(_format_login_failure_alert(reason, mid_run=False))
+            await notify_error_with_screenshot(
+                favorites_page,
+                "mango",
+                f"startup_{reason}",
+                _format_login_failure_alert(reason, mid_run=False),
+                text_sender=send_telegram_message,
+            )
             return False
 
         notifier = StockWaveNotifier("MANGO")
@@ -883,7 +890,13 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                         return "reverify_network_error"
                     if re_reason == "blocked":
                         return "blocked"
-                    send_telegram_message(_format_login_failure_alert(re_reason, mid_run=True))
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "mango",
+                        f"reverify_{re_reason}",
+                        _format_login_failure_alert(re_reason, mid_run=True),
+                        text_sender=send_telegram_message,
+                    )
                     return "fatal"
                 needs_session_reverify = False
                 needs_navigation = False
@@ -926,7 +939,13 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                 clear_session_valid_marker("mango")
                 re_ok, re_reason = await _ensure_mango_login_with_reason(active_context, favorites_page)
                 if not re_ok:
-                    send_telegram_message(_format_login_failure_alert(re_reason, mid_run=True))
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "mango",
+                        f"reverify_{re_reason}",
+                        _format_login_failure_alert(re_reason, mid_run=True),
+                        text_sender=send_telegram_message,
+                    )
                     return "fatal"
                 current_url = (favorites_page.url or "").lower()
 
@@ -946,7 +965,13 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                     clear_session_valid_marker("mango")
                     re_ok, re_reason = await _ensure_mango_login_with_reason(active_context, favorites_page)
                     if not re_ok:
-                        send_telegram_message(_format_login_failure_alert(re_reason, mid_run=True))
+                        await notify_error_with_screenshot(
+                            favorites_page,
+                            "mango",
+                            f"relogin_{re_reason}",
+                            _format_login_failure_alert(re_reason, mid_run=True),
+                            text_sender=send_telegram_message,
+                        )
                         return "fatal"
 
             extracted = await _scroll_and_extract_mango_candidates(favorites_page)
@@ -990,7 +1015,13 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                     clear_session_valid_marker("mango")
                     re_ok, re_reason = await _ensure_mango_login_with_reason(active_context, favorites_page)
                     if not re_ok:
-                        send_telegram_message(_format_login_failure_alert(re_reason, mid_run=True))
+                        await notify_error_with_screenshot(
+                            favorites_page,
+                            "mango",
+                            f"relogin_{re_reason}",
+                            _format_login_failure_alert(re_reason, mid_run=True),
+                            text_sender=send_telegram_message,
+                        )
                         return "fatal"
                     return "relogin_continue"
 
@@ -1059,8 +1090,12 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                 )
                 if consecutive_loop_errors >= MAX_CONSECUTIVE_ERRORS:
                     clear_session_valid_marker("mango")
-                    send_telegram_message(
-                        "🚨 Mango takip botu ardışık zaman aşımı nedeniyle durdu (proxy veya tarayıcı yanıt vermiyor)."
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "mango",
+                        "max_timeouts",
+                        "🚨 Mango takip botu ardışık zaman aşımı nedeniyle durdu (proxy veya tarayıcı yanıt vermiyor).",
+                        text_sender=send_telegram_message,
                     )
                     return False
                 try:
@@ -1081,8 +1116,12 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                 )
                 if consecutive_loop_errors >= MAX_CONSECUTIVE_ERRORS:
                     clear_session_valid_marker("mango")
-                    send_telegram_message(
-                        "🚨 Mango takip botu ardışık hatalar nedeniyle durdu (proxy veya tarayıcı hatası)."
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "mango",
+                        "max_errors",
+                        "🚨 Mango takip botu ardışık hatalar nedeniyle durdu (proxy veya tarayıcı hatası).",
+                        text_sender=send_telegram_message,
                     )
                     return False
                 if is_target_closed_error(exc) or (
@@ -1118,8 +1157,12 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                     or consecutive_loop_errors >= MAX_CONSECUTIVE_ERRORS
                 ):
                     clear_session_valid_marker("mango")
-                    send_telegram_message(
-                        "🚨 Mango takip botu ardışık bağlantı/proxy hataları nedeniyle durdu."
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "mango",
+                        "max_reload_failures",
+                        "🚨 Mango takip botu ardışık bağlantı/proxy hataları nedeniyle durdu.",
+                        text_sender=send_telegram_message,
                     )
                     return False
                 if consecutive_reload_failures % BROWSER_RESTART_ERROR_THRESHOLD == 0:
@@ -1142,8 +1185,12 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                 )
                 if consecutive_block_errors >= MAX_CONSECUTIVE_ERRORS:
                     clear_session_valid_marker("mango")
-                    send_telegram_message(
-                        "🚨 Mango takip botunda sürekli WAF/CAPTCHA engeli algılandı; çalışma durduruldu."
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "mango",
+                        "persistent_block",
+                        "🚨 Mango takip botunda sürekli WAF/CAPTCHA engeli algılandı; çalışma durduruldu.",
+                        text_sender=send_telegram_message,
                     )
                     return False
                 remaining = max_seconds - (time.time() - start_time)

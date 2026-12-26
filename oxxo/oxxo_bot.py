@@ -17,6 +17,7 @@ from core.browser import (
     compute_cycle_sleep,
     human_type,
     is_target_closed_error,
+    notify_error_with_screenshot,
     page_diagnostics,
     relaunch_store_browser,
     safe_goto,
@@ -471,7 +472,13 @@ async def run_oxxo_loop(context: BrowserContext, max_run_minutes: int) -> bool:
             ok, reason = False, "network_error"
 
         if not ok:
-            send_telegram_message(_format_oxxo_login_failure_alert(reason, mid_run=False))
+            await notify_error_with_screenshot(
+                favorites_page,
+                "oxxo",
+                f"startup_{reason}",
+                _format_oxxo_login_failure_alert(reason, mid_run=False),
+                text_sender=send_telegram_message,
+            )
             return False
 
         notifier = StockWaveNotifier("OXXO")
@@ -512,7 +519,13 @@ async def run_oxxo_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                         return "reverify_network_error"
                     if re_reason == "blocked":
                         return "blocked"
-                    send_telegram_message(_format_oxxo_login_failure_alert(re_reason, mid_run=True))
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "oxxo",
+                        f"reverify_{re_reason}",
+                        _format_oxxo_login_failure_alert(re_reason, mid_run=True),
+                        text_sender=send_telegram_message,
+                    )
                     return "fatal"
                 needs_session_reverify = False
                 needs_navigation = False
@@ -556,7 +569,13 @@ async def run_oxxo_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                 clear_session_valid_marker("oxxo")
                 re_ok, re_reason = await _ensure_oxxo_login_with_reason(active_context, favorites_page)
                 if not re_ok:
-                    send_telegram_message(_format_oxxo_login_failure_alert(re_reason, mid_run=True))
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "oxxo",
+                        f"reverify_{re_reason}",
+                        _format_oxxo_login_failure_alert(re_reason, mid_run=True),
+                        text_sender=send_telegram_message,
+                    )
                     return "fatal"
                 page_state = await _inspect_oxxo_page(favorites_page)
 
@@ -575,7 +594,13 @@ async def run_oxxo_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                     clear_session_valid_marker("oxxo")
                     re_ok, re_reason = await _ensure_oxxo_login_with_reason(active_context, favorites_page)
                     if not re_ok:
-                        send_telegram_message(_format_oxxo_login_failure_alert(re_reason, mid_run=True))
+                        await notify_error_with_screenshot(
+                            favorites_page,
+                            "oxxo",
+                            f"relogin_{re_reason}",
+                            _format_oxxo_login_failure_alert(re_reason, mid_run=True),
+                            text_sender=send_telegram_message,
+                        )
                         return "fatal"
 
             await scroll_page_to_bottom(favorites_page)
@@ -612,7 +637,13 @@ async def run_oxxo_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                     clear_session_valid_marker("oxxo")
                     re_ok, re_reason = await _ensure_oxxo_login_with_reason(active_context, favorites_page)
                     if not re_ok:
-                        send_telegram_message(_format_oxxo_login_failure_alert(re_reason, mid_run=True))
+                        await notify_error_with_screenshot(
+                            favorites_page,
+                            "oxxo",
+                            f"relogin_{re_reason}",
+                            _format_oxxo_login_failure_alert(re_reason, mid_run=True),
+                            text_sender=send_telegram_message,
+                        )
                         return "fatal"
                     return "relogin_continue"
 
@@ -680,8 +711,12 @@ async def run_oxxo_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                 )
                 if consecutive_loop_errors >= MAX_CONSECUTIVE_ERRORS:
                     clear_session_valid_marker("oxxo")
-                    send_telegram_message(
-                        "🚨 Oxxo takip botu ardışık zaman aşımı nedeniyle durdu (tarayıcı veya bağlantı yanıt vermiyor)."
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "oxxo",
+                        "max_timeouts",
+                        "🚨 Oxxo takip botu ardışık zaman aşımı nedeniyle durdu (tarayıcı veya bağlantı yanıt vermiyor).",
+                        text_sender=send_telegram_message,
                     )
                     return False
                 try:
@@ -702,8 +737,12 @@ async def run_oxxo_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                 )
                 if consecutive_loop_errors >= MAX_CONSECUTIVE_ERRORS:
                     clear_session_valid_marker("oxxo")
-                    send_telegram_message(
-                        "🚨 Oxxo takip botu ardışık hatalar nedeniyle durdu (tarayıcı veya bağlantı hatası)."
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "oxxo",
+                        "max_errors",
+                        "🚨 Oxxo takip botu ardışık hatalar nedeniyle durdu (tarayıcı veya bağlantı hatası).",
+                        text_sender=send_telegram_message,
                     )
                     return False
                 if is_target_closed_error(exc) or (
@@ -739,8 +778,12 @@ async def run_oxxo_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                     or consecutive_loop_errors >= MAX_CONSECUTIVE_ERRORS
                 ):
                     clear_session_valid_marker("oxxo")
-                    send_telegram_message(
-                        "🚨 Oxxo takip botu ardışık bağlantı hataları nedeniyle durdu."
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "oxxo",
+                        "max_reload_failures",
+                        "🚨 Oxxo takip botu ardışık bağlantı hataları nedeniyle durdu.",
+                        text_sender=send_telegram_message,
                     )
                     return False
                 if consecutive_reload_failures % BROWSER_RESTART_ERROR_THRESHOLD == 0:
@@ -763,8 +806,12 @@ async def run_oxxo_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                 )
                 if consecutive_block_errors >= MAX_CONSECUTIVE_ERRORS:
                     clear_session_valid_marker("oxxo")
-                    send_telegram_message(
-                        "🚨 Oxxo takip botunda sürekli WAF/CAPTCHA engeli algılandı; çalışma durduruldu."
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "oxxo",
+                        "persistent_block",
+                        "🚨 Oxxo takip botunda sürekli WAF/CAPTCHA engeli algılandı; çalışma durduruldu.",
+                        text_sender=send_telegram_message,
                     )
                     return False
                 remaining = max_seconds - (time.time() - start_time)

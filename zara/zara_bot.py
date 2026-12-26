@@ -14,6 +14,7 @@ from config import (
 from core.browser import (
     click_first_visible,
     human_type,
+    notify_error_with_screenshot,
     page_diagnostics,
     safe_goto,
     safe_reload_or_goto,
@@ -1326,16 +1327,20 @@ async def run_zara_loop(context: BrowserContext, max_run_minutes: int) -> bool:
         logged_in = False
 
     if not logged_in:
+        await notify_error_with_screenshot(
+            favorites_page,
+            "zara",
+            "startup_login_failed",
+            "🚨 Zara oturumu açılamadı (OAuth süresi dolmuş veya WAF/Captcha engeli). "
+            "Yerelde 'python export_session.py --store zara --upload-secret' (giris_zara.bat) ile "
+            "ZARA_STORAGE_STATE secret'ını yenileyin.",
+            text_sender=send_telegram_message,
+        )
         try:
             if not favorites_page.is_closed():
                 await favorites_page.close()
         except Exception:
             pass
-        send_telegram_message(
-            "🚨 Zara oturumu açılamadı (OAuth süresi dolmuş veya WAF/Captcha engeli). "
-            "Yerelde 'python export_session.py --store zara --upload-secret' (giris_zara.bat) ile "
-            "ZARA_STORAGE_STATE secret'ını yenileyin."
-        )
         return False
 
     notifier = StockWaveNotifier("ZARA")
@@ -1430,8 +1435,12 @@ async def run_zara_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                     f"taşıma/timeout: {consecutive_transport_errors}/{BROWSER_RESTART_ERROR_THRESHOLD})."
                 )
                 if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
-                    send_telegram_message(
-                        "🚨 Zara takip botu ardışık zaman aşımı/proxy hataları nedeniyle durdu."
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "zara",
+                        "max_timeouts",
+                        "🚨 Zara takip botu ardışık zaman aşımı/proxy hataları nedeniyle durdu.",
+                        text_sender=send_telegram_message,
                     )
                     return False
                 if consecutive_transport_errors >= BROWSER_RESTART_ERROR_THRESHOLD:
@@ -1462,8 +1471,12 @@ async def run_zara_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                     f"(ardışık: {consecutive_errors}/{MAX_CONSECUTIVE_ERRORS}): {exc}"
                 )
                 if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
-                    send_telegram_message(
-                        "🚨 Zara takip botu ardışık hatalar nedeniyle durdu (proxy veya sayfa hatası)."
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "zara",
+                        "max_errors",
+                        "🚨 Zara takip botu ardışık hatalar nedeniyle durdu (proxy veya sayfa hatası).",
+                        text_sender=send_telegram_message,
                     )
                     return False
 
@@ -1498,9 +1511,13 @@ async def run_zara_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                 await _close_stray_tabs(active_context, favorites_page)
 
             if outcome == "fatal_auth":
-                send_telegram_message(
+                await notify_error_with_screenshot(
+                    favorites_page,
+                    "zara",
+                    "fatal_auth",
                     "🚨 Zara oturumu düştü ve yenilenemedi. "
-                    "Yerelde giris_zara.bat ile ZARA_STORAGE_STATE secret'ını yenileyin."
+                    "Yerelde giris_zara.bat ile ZARA_STORAGE_STATE secret'ını yenileyin.",
+                    text_sender=send_telegram_message,
                 )
                 return False
 
@@ -1513,8 +1530,12 @@ async def run_zara_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                     f"taşıma: {consecutive_transport_errors}/{BROWSER_RESTART_ERROR_THRESHOLD})."
                 )
                 if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
-                    send_telegram_message(
-                        "🚨 Zara takip botu ardışık bağlantı/proxy hataları nedeniyle durdu."
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "zara",
+                        "max_reload_failures",
+                        "🚨 Zara takip botu ardışık bağlantı/proxy hataları nedeniyle durdu.",
+                        text_sender=send_telegram_message,
                     )
                     return False
                 if consecutive_transport_errors >= BROWSER_RESTART_ERROR_THRESHOLD:
@@ -1536,8 +1557,12 @@ async def run_zara_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                     f"({consecutive_errors}/{MAX_CONSECUTIVE_ERRORS}), {ERROR_COOLDOWN} sn bekleniyor..."
                 )
                 if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
-                    send_telegram_message(
-                        "🚨 Zara takip botunda sürekli WAF/CAPTCHA engeli algılandı; çalışma durduruldu."
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "zara",
+                        "persistent_block",
+                        "🚨 Zara takip botunda sürekli WAF/CAPTCHA engeli algılandı; çalışma durduruldu.",
+                        text_sender=send_telegram_message,
                     )
                     return False
                 if not await _sleep_bounded(ERROR_COOLDOWN):
@@ -1547,8 +1572,12 @@ async def run_zara_loop(context: BrowserContext, max_run_minutes: int) -> bool:
             if outcome == "server_error":
                 consecutive_errors += 1
                 if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
-                    send_telegram_message(
-                        "🚨 Zara wishlist API sürekli sunucu hatası döndürdüğü için çalışma durduruldu."
+                    await notify_error_with_screenshot(
+                        favorites_page,
+                        "zara",
+                        "server_error",
+                        "🚨 Zara wishlist API sürekli sunucu hatası döndürdüğü için çalışma durduruldu.",
+                        text_sender=send_telegram_message,
                     )
                     return False
                 if not await _sleep_bounded(REFRESH_INTERVAL):
