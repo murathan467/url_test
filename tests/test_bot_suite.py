@@ -1390,5 +1390,80 @@ class TestErrorScreenshots(unittest.TestCase):
         self.assertIn("if-no-files-found: ignore", content)
 
 
+class TestNativeHomeProxy(unittest.TestCase):
+    def test_verify_proxy_auth_and_connect_tunnel(self):
+        import base64
+        import home_proxy
+
+        good_hdr = {
+            "proxy-authorization": "Basic "
+            + base64.b64encode(b"gizproxy:s3cr3t").decode("ascii")
+        }
+        bad_hdr = {
+            "proxy-authorization": "Basic "
+            + base64.b64encode(b"gizproxy:wrong").decode("ascii")
+        }
+        self.assertTrue(home_proxy.verify_proxy_auth(good_hdr, "gizproxy", "s3cr3t"))
+        self.assertFalse(home_proxy.verify_proxy_auth(bad_hdr, "gizproxy", "s3cr3t"))
+        self.assertFalse(home_proxy.verify_proxy_auth({}, "gizproxy", "s3cr3t"))
+        self.assertEqual(
+            home_proxy._parse_connect_target("example.com:443"),
+            ("example.com", 443),
+        )
+        self.assertIsNone(home_proxy._parse_connect_target("[::1]:443"))
+
+        async def run_tunnel_test():
+            # Start a tiny local IPv4 echo server as upstream target
+            async def echo_handler(reader, writer):
+                try:
+                    data = await reader.read(1024)
+                    writer.write(b"ECHO:" + data)
+                    await writer.drain()
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+
+            echo_srv = await asyncio.start_server(echo_handler, "127.0.0.1", 0)
+            echo_port = echo_srv.sockets[0].getsockname()[1]
+
+            proxy = home_proxy.IPv4HTTPProxyServer(
+                host="127.0.0.1", port=0, username="u1", password="p1"
+            )
+            await proxy.start()
+            try:
+                # 1. Missing auth -> 407
+                r, w = await asyncio.open_connection("127.0.0.1", proxy.port)
+                w.write(f"CONNECT 127.0.0.1:{echo_port} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode())
+                await w.drain()
+                status_line = await r.readline()
+                w.close()
+                await w.wait_closed()
+                self.assertIn(b"407", status_line)
+
+                # 2. Valid auth -> 200 Connection Established + tunnel data
+                auth_b64 = base64.b64encode(b"u1:p1").decode("ascii")
+                r, w = await asyncio.open_connection("127.0.0.1", proxy.port)
+                w.write(
+                    f"CONNECT 127.0.0.1:{echo_port} HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{echo_port}\r\n"
+                    f"Proxy-Authorization: Basic {auth_b64}\r\n\r\n".encode()
+                )
+                await w.drain()
+                head = await r.readuntil(b"\r\n\r\n")
+                self.assertIn(b"200 Connection Established", head)
+                w.write(b"ping")
+                await w.drain()
+                reply = await r.read(1024)
+                w.close()
+                await w.wait_closed()
+                self.assertEqual(reply, b"ECHO:ping")
+            finally:
+                await proxy.close()
+                echo_srv.close()
+                await echo_srv.wait_closed()
+
+        asyncio.run(run_tunnel_test())
+
+
 if __name__ == "__main__":
     unittest.main()
