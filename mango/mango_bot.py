@@ -807,7 +807,9 @@ async def _open_and_check_tab(
                     f"  ✅ {item['name']} [{cat_label}] -> Hedef Bedenler: {', '.join(item['available_sizes'])}"
                 )
                 return "match", item
-            return "ok", None
+            if info and info.get("hasDiscount"):
+                return "discounted", None
+            return "no_discount", None
         except Exception as exc:
             print(f"  [HATA] Mango sekme tarama hatası ({product.get('name', 'Ürün')}): {exc}")
             return "error", product
@@ -1016,12 +1018,15 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                 except Exception as exc:
                     print(f"[UYARI] Mango boş liste kurtarma denemesi başarısız: {exc}")
 
-            print(f"[Mango] Favorilerde toplam {total} ürün görüldü ({len(candidates)} stokta aday).")
-            if cycle == 1 and total == 0:
-                print(f"[Mango] İlk tur 0 ürün teşhisi -> {await page_diagnostics(favorites_page)}")
-                print(f"[Mango] İlk tur DOM teşhis -> {await _mango_dom_diagnostics(favorites_page)}")
-
             if total == 0:
+                print(
+                    "[Mango] Favorilerde toplam 0 ürün tarandı "
+                    "(stokta: 0, stokta+indirimde: 0, stokta+indirimsiz: 0)."
+                )
+                if cycle == 1:
+                    print(f"[Mango] İlk tur 0 ürün teşhisi -> {await page_diagnostics(favorites_page)}")
+                    print(f"[Mango] İlk tur DOM teşhis -> {await _mango_dom_diagnostics(favorites_page)}")
+
                 if await has_block_or_captcha(favorites_page):
                     return "blocked"
 
@@ -1063,6 +1068,8 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
             matched_items: list[dict] = []
             errored_urls: set[str] = set()
             errored_tabs = 0
+            discounted_count = 0
+            non_discounted_count = 0
             if candidates:
                 results = await asyncio.gather(
                     *[_open_and_check_tab(active_context, prod, sem) for prod in candidates],
@@ -1078,10 +1085,22 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                         status, item = res
                         if status == "match" and item is not None:
                             matched_items.append(item)
+                            discounted_count += 1
+                        elif status == "discounted":
+                            discounted_count += 1
+                        elif status == "no_discount":
+                            non_discounted_count += 1
                         elif status == "error":
                             errored_tabs += 1
                             if prod.get("url"):
                                 errored_urls.add(prod["url"])
+
+            error_suffix = f", hatalı: {errored_tabs}" if errored_tabs else ""
+            print(
+                f"[Mango] Favorilerde toplam {total} ürün tarandı "
+                f"(stokta: {len(candidates)}, stokta+indirimde: {discounted_count}, "
+                f"stokta+indirimsiz: {non_discounted_count}{error_suffix})."
+            )
 
             if candidates and errored_tabs == len(candidates):
                 print(
