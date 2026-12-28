@@ -454,11 +454,12 @@ async def _ensure_mango_login_with_reason(
         await handle_country_and_cookies(page)
 
         if await has_block_or_captcha(page):
-            print(
-                "[HATA] Mango giriş sayfasında Captcha/WAF/Vercel engeli çıktı -> "
-                f"{await page_diagnostics(page)}"
-            )
-            return False, "blocked"
+            if await _wait_for_block_to_clear(page):
+                print(
+                    "[HATA] Mango giriş sayfasında Captcha/WAF/Vercel engeli çıktı -> "
+                    f"{await page_diagnostics(page)}"
+                )
+                return False, "blocked"
 
         email_input = page.locator(
             "input[id='login-form-email-input'], input[name='email'], input[type='email']"
@@ -495,11 +496,12 @@ async def _ensure_mango_login_with_reason(
         await page.wait_for_timeout(6000)
 
         if await has_block_or_captcha(page):
-            print(
-                "[HATA] Mango giriş gönderiminde Captcha/WAF/Vercel engeli çıktı -> "
-                f"{await page_diagnostics(page)}"
-            )
-            return False, "blocked"
+            if await _wait_for_block_to_clear(page):
+                print(
+                    "[HATA] Mango giriş gönderiminde Captcha/WAF/Vercel engeli çıktı -> "
+                    f"{await page_diagnostics(page)}"
+                )
+                return False, "blocked"
 
         login_net_logs.clear()
         await safe_goto(page, MANGO_FAVORITES_URL, timeout_ms=30000, retries=2)
