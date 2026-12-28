@@ -1354,7 +1354,7 @@ async def run_zara_loop(context: BrowserContext, max_run_minutes: int) -> bool:
         "consecutive_empty_cycles": 0,
         "had_products_before": False,
     }
-    sem = asyncio.Semaphore(3)
+    sem = asyncio.Semaphore(20)
     loop_monitor = _ZaraNetworkMonitor(favorites_page, capture_details=True)
     completed_ok = False
 

@@ -542,13 +542,14 @@ async def ensure_mango_login(context: BrowserContext, page: Page) -> bool:
 
 
 async def _extract_mango_candidates(page: Page) -> dict:
-    """Extract Mango favorite totals and in-stock candidate items from current DOM."""
+    """Extract Mango favorite totals, in-stock count, and discounted candidate items from current DOM."""
     return await page.evaluate(
         """
         () => {
             const normFold = (s) => (s || "").replace(/[İIı]/g, "i").toLowerCase().replace(/\\u0307/g, "");
             const results = [];
             const seenUrls = new Set();
+            const inStockUrls = new Set();
 
             const extractCard = (card, linkEl) => {
                 if (!card || !linkEl) return;
@@ -556,12 +557,73 @@ async def _extract_mango_candidates(page: Page) -> dict:
                 if (!href || seenUrls.has(href)) return;
                 seenUrls.add(href);
 
-                const cardText = normFold(card.innerText);
+                const rawText = card.innerText || "";
+                const cardText = normFold(rawText);
                 if (
                     cardText.includes("tükendi") ||
                     cardText.includes("out of stock") ||
                     cardText.includes("mevcut değil")
                 ) {
+                    return;
+                }
+
+                inStockUrls.add(href);
+
+                let oldPrice = "";
+                let newPrice = "";
+
+                const srSpans = card.querySelectorAll('span[class*="srOnly"], [class*="Price"] span[class*="srOnly"]');
+                srSpans.forEach(span => {
+                    const txt = span.innerText || "";
+                    const low = normFold(txt);
+                    const bracketMatch = txt.match(/\\[(.*?)\\]/);
+                    const priceMatch = txt.match(/\\d[\\d.,]*\\s*(?:TL|₺)/i);
+                    const extracted = bracketMatch ? bracketMatch[1].trim() : (priceMatch ? priceMatch[0].trim() : "");
+                    if (low.includes("ilk fiyat") || low.includes("üstü çizili") || low.includes("original price")) {
+                        if (extracted && !oldPrice) oldPrice = extracted;
+                    }
+                    if (low.includes("güncel fiyat") || low.includes("geçerli fiyat") || low.includes("current price")) {
+                        if (extracted && !newPrice) newPrice = extracted;
+                    }
+                });
+
+                if (!oldPrice) {
+                    const crossedEl = card.querySelector('[class*="crossed" i], [class*="oldPrice" i], [class*="previous" i], del, s');
+                    if (crossedEl) oldPrice = (crossedEl.innerText || "").trim();
+                }
+                if (!newPrice) {
+                    const saleEl = card.querySelector('[class*="sale" i], [class*="current" i]');
+                    if (saleEl) {
+                        const m = (saleEl.innerText || "").match(/\\d[\\d.,]*\\s*(?:TL|₺)/i);
+                        if (m) newPrice = m[0].trim();
+                    }
+                }
+
+                const priceMatches = rawText.match(/(?:\\d[\\d.,]*\\s*(?:TL|₺)|₺\\s*\\d[\\d.,]*)/gi) || [];
+                const uniqPrices = [...new Set(priceMatches.map(p => p.replace(/\\s+/g, " ").trim()))];
+                if (!oldPrice && !newPrice && uniqPrices.length >= 2) {
+                    oldPrice = uniqPrices[0];
+                    newPrice = uniqPrices[1];
+                } else if (!newPrice && uniqPrices.length === 1) {
+                    newPrice = uniqPrices[0];
+                }
+
+                const hasPriceInfo =
+                    uniqPrices.length > 0 ||
+                    Boolean(oldPrice) ||
+                    Boolean(newPrice) ||
+                    Boolean(card.querySelector('[class*="Price" i], [class*="price" i]'));
+
+                const discountBadge = card.querySelector('[class*="discount" i], [class*="sale" i], [class*="crossed" i], del, s');
+                const hasPercentBadge = /(?:^|\\s)-\\s*\\d+\\s*%|%\\s*\\d+\\s*(?:indirim|off)/i.test(rawText);
+                const hasDiscount = Boolean(
+                    (oldPrice && newPrice && oldPrice !== newPrice) ||
+                    discountBadge ||
+                    hasPercentBadge
+                );
+
+                // Kartta fiyat bilgisi okunabiliyorsa ve indirim yoksa sekme açmadan ele.
+                if (hasPriceInfo && !hasDiscount) {
                     return;
                 }
 
@@ -571,9 +633,9 @@ async def _extract_mango_candidates(page: Page) -> dict:
                 results.push({
                     name: name || "Mango Ürün",
                     url: href,
-                    oldPrice: "",
-                    newPrice: "",
-                    hasDiscount: false
+                    oldPrice,
+                    newPrice,
+                    hasDiscount
                 });
             };
 
@@ -594,27 +656,38 @@ async def _extract_mango_candidates(page: Page) -> dict:
                 });
             }
 
-            return { total: seenUrls.size, all_urls: [...seenUrls], items: results };
+            return {
+                total: seenUrls.size,
+                all_urls: [...seenUrls],
+                in_stock_urls: [...inStockUrls],
+                items: results
+            };
         }
         """
     )
 
 
 async def _scroll_and_extract_mango_candidates(
-    page: Page, max_steps: int = 12, wait_ms: int = 650
+    page: Page, max_steps: int = 12, wait_ms: int = 350
 ) -> dict:
     """Incrementally scroll and merge Mango favorites so virtualized lists never drop items."""
     all_urls: set[str] = set()
+    in_stock_urls: set[str] = set()
     items_by_url: dict[str, dict] = {}
 
     def _merge(batch: dict) -> None:
         for u in batch.get("all_urls", []):
             if u:
                 all_urls.add(u)
+        for u in batch.get("in_stock_urls", []):
+            if u:
+                all_urls.add(u)
+                in_stock_urls.add(u)
         for item in batch.get("items", []):
             url = item.get("url")
             if url:
                 all_urls.add(url)
+                in_stock_urls.add(url)
                 items_by_url.setdefault(url, item)
 
     first_batch = await _extract_mango_candidates(page)
@@ -652,7 +725,11 @@ async def _scroll_and_extract_mango_candidates(
     except Exception:
         pass
 
-    return {"total": len(all_urls), "items": list(items_by_url.values())}
+    return {
+        "total": len(all_urls),
+        "in_stock": len(in_stock_urls),
+        "items": list(items_by_url.values()),
+    }
 
 
 async def _wait_for_mango_product_ready(tab: Page, timeout_ms: int = 9000) -> str:
@@ -881,7 +958,7 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
         max_seconds = max_run_minutes * 60 if max_run_minutes > 0 else float("inf")
         cycle = 0
         # Keep proxy + Mango Next.js concurrency bounded to 3 tabs (3 batches for 7 items -> ~30s cadence).
-        sem = asyncio.Semaphore(3)
+        sem = asyncio.Semaphore(20)
         last_known_total = 0
         consecutive_empty_reads = 0
         consecutive_reload_failures = 0
@@ -1001,6 +1078,7 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
 
             extracted = await _scroll_and_extract_mango_candidates(favorites_page)
             total = extracted.get("total", 0)
+            in_stock = extracted.get("in_stock", 0)
             candidates = extracted.get("items", [])
 
             # Retry once on unexpected 0-item read to overcome slow SPA hydration over proxy.
@@ -1014,6 +1092,7 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
                     await _wait_for_mango_favorites_ready(favorites_page, timeout_ms=12000)
                     extracted = await _scroll_and_extract_mango_candidates(favorites_page)
                     total = extracted.get("total", 0)
+                    in_stock = extracted.get("in_stock", 0)
                     candidates = extracted.get("items", [])
                 except Exception as exc:
                     print(f"[UYARI] Mango boş liste kurtarma denemesi başarısız: {exc}")
@@ -1069,7 +1148,7 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
             errored_urls: set[str] = set()
             errored_tabs = 0
             discounted_count = 0
-            non_discounted_count = 0
+            non_discounted_count = max(0, in_stock - len(candidates))
             if candidates:
                 results = await asyncio.gather(
                     *[_open_and_check_tab(active_context, prod, sem) for prod in candidates],
@@ -1098,7 +1177,7 @@ async def run_mango_loop(context: BrowserContext, max_run_minutes: int) -> bool:
             error_suffix = f", hatalı: {errored_tabs}" if errored_tabs else ""
             print(
                 f"[Mango] Favorilerde toplam {total} ürün tarandı "
-                f"(stokta: {len(candidates)}, stokta+indirimde: {discounted_count}, "
+                f"(stokta: {in_stock}, stokta+indirimde: {discounted_count}, "
                 f"stokta+indirimsiz: {non_discounted_count}{error_suffix})."
             )
 
