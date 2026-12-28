@@ -82,6 +82,18 @@ jobs:
             echo "Tum Chromium sistem kutuphaneleri hazir, install-deps atlandi."
           fi
 
+      - name: Google Chrome kur
+        if: ${{ inputs.stores == '' || inputs.stores == 'all' || inputs.stores == matrix.store }}
+        run: |
+          wget -q -O - https://dl.google.com/linux/linux_signing_key.pub | sudo apt-key add -
+          sudo sh -c 'echo "deb [arch=amd64] http://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google.list'
+          sudo apt-get update
+          sudo apt-get install -y google-chrome-stable
+
+      - name: /dev/shm boyutunu artir
+        if: ${{ inputs.stores == '' || inputs.stores == 'all' || inputs.stores == matrix.store }}
+        run: sudo mount -o remount,size=2G /dev/shm || true
+
       - name: Secret parmak izini hesapla
         id: secret_meta
         if: ${{ inputs.stores == '' || inputs.stores == 'all' || inputs.stores == matrix.store }}

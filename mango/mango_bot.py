@@ -128,6 +128,22 @@ async def has_block_or_captcha(page: Page) -> bool:
     return False
 
 
+async def _wait_for_block_to_clear(
+    page: Page, attempts: int = 3, delay_ms: int = 3000
+) -> bool:
+    """Return True if block/captcha is still present after waiting; False if it cleared."""
+    for attempt in range(1, attempts + 1):
+        if not await has_block_or_captcha(page):
+            return False
+        if attempt < attempts:
+            print(
+                f"[Mango] Güvenlik kontrolü algılandı, {delay_ms} ms bekleniyor "
+                f"(deneme {attempt}/{attempts})..."
+            )
+            await page.wait_for_timeout(delay_ms)
+    return True
+
+
 def _summarize_json_payload(raw_text: str) -> str:
     """Summarize JSON structure using only top-level keys and container lengths (no values)."""
     try:
@@ -254,7 +270,9 @@ async def _wait_for_mango_favorites_ready(page: Page, timeout_ms: int = 12000) -
             return "login"
 
         if await has_block_or_captcha(page):
-            return "blocked"
+            if await _wait_for_block_to_clear(page):
+                return "blocked"
+            # Challenge kendiliğinden çözüldü; döngüye devam et.
 
         try:
             ready = await page.evaluate(
@@ -374,21 +392,23 @@ async def _ensure_mango_login_with_reason(
         ready_state = await _wait_for_mango_favorites_ready(page, timeout_ms=12000)
 
         if ready_state == "blocked" or await has_block_or_captcha(page):
-            print(
-                "[HATA] Mango favoriler sayfasında Captcha/WAF/Vercel engeli algılandı -> "
-                f"{await page_diagnostics(page)}"
-            )
-            return False, "blocked"
+            if await _wait_for_block_to_clear(page):
+                print(
+                    "[HATA] Mango favoriler sayfasında Captcha/WAF/Vercel engeli algılandı -> "
+                    f"{await page_diagnostics(page)}"
+                )
+                return False, "blocked"
 
         if "/tr/" not in (page.url or "").lower():
             await safe_goto(page, MANGO_FAVORITES_URL, timeout_ms=30000, retries=2)
             ready_state = await _wait_for_mango_favorites_ready(page, timeout_ms=12000)
             if ready_state == "blocked" or await has_block_or_captcha(page):
-                print(
-                    "[HATA] Mango TR yönlendirmesinde Captcha/WAF/Vercel engeli algılandı -> "
-                    f"{await page_diagnostics(page)}"
-                )
-                return False, "blocked"
+                if await _wait_for_block_to_clear(page):
+                    print(
+                        "[HATA] Mango TR yönlendirmesinde Captcha/WAF/Vercel engeli algılandı -> "
+                        f"{await page_diagnostics(page)}"
+                    )
+                    return False, "blocked"
 
         diag = await page_diagnostics(page)
         state = await _inspect_mango_page(page)
@@ -486,11 +506,12 @@ async def _ensure_mango_login_with_reason(
         ready_state = await _wait_for_mango_favorites_ready(page, timeout_ms=12000)
 
         if ready_state == "blocked" or await has_block_or_captcha(page):
-            print(
-                "[HATA] Mango giriş sonrası favoriler sayfasında Captcha/WAF/Vercel engeli -> "
-                f"{await page_diagnostics(page)}"
-            )
-            return False, "blocked"
+            if await _wait_for_block_to_clear(page):
+                print(
+                    "[HATA] Mango giriş sonrası favoriler sayfasında Captcha/WAF/Vercel engeli -> "
+                    f"{await page_diagnostics(page)}"
+                )
+                return False, "blocked"
 
         if "/tr/" not in (page.url or "").lower():
             await safe_goto(page, MANGO_FAVORITES_URL, timeout_ms=30000, retries=2)

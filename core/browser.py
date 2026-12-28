@@ -111,18 +111,19 @@ def _load_valid_storage_state(state_path: str) -> str | None:
 async def launch_store_browser(
     playwright: Playwright, store_name: str
 ) -> tuple[Browser, BrowserContext]:
-    """Launch headed Chromium (for Xvfb) with tr-TR locale and optional masked home proxy."""
+    """Launch headed real Google Chrome (for Xvfb) with tr-TR locale and optional masked home proxy."""
     launch_kwargs: dict = {
         "headless": False,
+        "channel": "chrome",
         "args": [
             "--window-size=1920,1080",
-            "--start-maximized",
             "--no-sandbox",
-            "--disable-dev-shm-usage",
+            "--disable-gpu",
+            "--use-gl=swiftshader",
+            "--enable-unsafe-swiftshader",
         ],
+        "ignore_default_args": ["--enable-automation"],
     }
-    if os.name == "nt":
-        launch_kwargs["channel"] = "chrome"
 
     _ACTIVE_PLAYWRIGHT_BY_STORE[store_name.lower()] = playwright
     browser = await playwright.chromium.launch(**launch_kwargs)
@@ -132,6 +133,11 @@ async def launch_store_browser(
         "viewport": {"width": 1920, "height": 1080},
         "locale": "tr-TR",
         "timezone_id": "Europe/Istanbul",
+        "user_agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36"
+        ),
     }
 
     # Ev proxy'si varsa tarayıcı bağlamına enjekte et (Zara/Mango için)
