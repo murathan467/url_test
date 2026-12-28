@@ -396,6 +396,37 @@ class TestSessionAndMainBot(unittest.TestCase):
         finally:
             clear_session_valid_marker(store)
 
+    def test_filter_storage_state_keeps_only_store_domain_and_drops_bloat(self):
+        from core.session import MAX_LOCAL_STORAGE_ITEM_BYTES, filter_storage_state
+
+        state = {
+            "cookies": [
+                {"name": "sess", "domain": ".mango.com"},
+                {"name": "shop", "domain": "shop.mango.com"},
+                {"name": "ads", "domain": ".doubleclick.net"},
+                {"name": "fake", "domain": "notmango.com"},
+            ],
+            "origins": [
+                {
+                    "origin": "https://shop.mango.com",
+                    "localStorage": [
+                        {"name": "token", "value": "abc"},
+                        {"name": "i18n", "value": "x" * (MAX_LOCAL_STORAGE_ITEM_BYTES + 1)},
+                    ],
+                },
+                {"origin": "https://www.googletagmanager.com", "localStorage": [{"name": "a", "value": "b"}]},
+            ],
+        }
+        filtered, stats = filter_storage_state(state, "mango")
+        self.assertEqual([c["name"] for c in filtered["cookies"]], ["sess", "shop"])
+        self.assertEqual([o["origin"] for o in filtered["origins"]], ["https://shop.mango.com"])
+        self.assertEqual([i["name"] for i in filtered["origins"][0]["localStorage"]], ["token"])
+        self.assertEqual(stats, {"cookies_dropped": 2, "origins_dropped": 1, "items_dropped": 1})
+
+        untouched, unknown_stats = filter_storage_state(state, "bilinmeyen")
+        self.assertEqual(len(untouched["cookies"]), 4)
+        self.assertEqual(unknown_stats["cookies_dropped"], 0)
+
     def _run_main_bot_scenario(self, store: str, loop_side_effect):
         fake_browser = AsyncMock()
         fake_context = AsyncMock()

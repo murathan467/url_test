@@ -308,6 +308,12 @@ def export_session(store: str, reuse_existing: bool = False, upload_secret: bool
                     print(f"Uyarı: Favoriler açılırken hata: {e}")
 
             context.storage_state(path=state_path)
+            try:
+                from core.session import _compact_storage_state_file
+
+                _compact_storage_state_file(state_path, store)
+            except Exception as e:
+                print(f"Uyarı: Oturum dosyası filtrelenemedi, ham hali kullanılıyor: {e}")
 
             with open(state_path, "rb") as f:
                 encoded = base64.b64encode(f.read()).decode("ascii")
