@@ -200,6 +200,7 @@ class TestCoreBrowser(unittest.TestCase):
             self.assertNotIn("95", output)
             self.assertNotIn("gizuser", output)
             self.assertNotIn("supersecret", output)
+            self.assertIn("Chrome/131.0.0.0", browser.new_context_kwargs.get("user_agent", ""))
             self.assertEqual(
                 browser.new_context_kwargs["proxy"],
                 {
@@ -208,6 +209,16 @@ class TestCoreBrowser(unittest.TestCase):
                     "password": "supersecret",
                 },
             )
+
+            with patch.dict(
+                os.environ,
+                {"HOME_PROXY_URL": "http://gizuser:supersecret@100.106.95.97:8888"},
+                clear=False,
+            ), patch("core.browser._load_valid_storage_state", return_value=None):
+                with redirect_stdout(io.StringIO()):
+                    zara_browser, _ = await launch_store_browser(pw, "zara")
+
+            self.assertNotIn("user_agent", zara_browser.new_context_kwargs)
 
         asyncio.run(run())
 
@@ -801,6 +812,127 @@ class TestStoreLogic(unittest.TestCase):
         self.assertAlmostEqual(zara_bot._compute_cycle_sleep(22.0), 8.0)
         self.assertAlmostEqual(zara_bot._compute_cycle_sleep(29.0), 3.0)
         self.assertEqual(zara_bot.CYCLE_TIMEOUT_SECONDS, 180)
+        self.assertEqual(zara_bot.ZARA_TAB_CONCURRENCY, 5)
+
+    def test_zara_login_logs_network_diagnostics_on_email_block(self):
+        import zara.zara_bot as zara_bot
+
+        class FakeLocator:
+            def __init__(self):
+                self.first = self
+
+            async def wait_for(self, state=None, timeout=None):
+                return None
+
+            async def is_visible(self, timeout=None):
+                return False
+
+        class FakeResp:
+            def __init__(self, url, status, ct="application/json"):
+                self.url = url
+                self.status = status
+                self.headers = {"content-type": ct, "content-length": "12"}
+
+            async def text(self):
+                return "{}"
+
+        class FakePage:
+            def __init__(self):
+                self.url = "https://www.zara.com/tr/tr/user/wishlist"
+                self.listeners = {}
+
+            def on(self, event, cb):
+                self.listeners.setdefault(event, []).append(cb)
+
+            def remove_listener(self, event, cb):
+                if event in self.listeners and cb in self.listeners[event]:
+                    self.listeners[event].remove(cb)
+
+            async def emit_response(self, resp):
+                for cb in list(self.listeners.get("response", [])):
+                    await cb(resp)
+
+            def locator(self, selector):
+                return FakeLocator()
+
+            async def wait_for_timeout(self, ms):
+                return None
+
+            async def wait_for_load_state(self, state, timeout=None):
+                return None
+
+        class FakeContext:
+            def __init__(self):
+                self.clear_cookies = AsyncMock()
+
+        async def run():
+            page = FakePage()
+            context = FakeContext()
+            buf = io.StringIO()
+            detect_calls = {"count": 0}
+
+            async def fake_detect(p):
+                detect_calls["count"] += 1
+                if detect_calls["count"] == 1:
+                    return None
+                return "text:bir sorun oluştu"
+
+            async def fake_click(p, selectors, timeout_ms=2000, post_wait_ms=1000):
+                if any("DEVAM ET" in s for s in selectors):
+                    await page.emit_response(
+                        FakeResp("https://account.zara.com/api/login/email?token=secret", 403)
+                    )
+                    return selectors[0]
+                return selectors[0]
+
+            async def fake_wait_ready(p, monitor=None, timeout_ms=12000):
+                return {
+                    "is_tr_store": True,
+                    "is_wishlist_url": True,
+                    "has_login_url": False,
+                    "total_product_links": 0,
+                    "has_login_cta_in_main": True,
+                    "has_empty_wishlist_text": False,
+                    "has_login_form": False,
+                }
+
+            with patch.object(zara_bot, "COMMON_EMAIL", "test@example.com"), patch.object(
+                zara_bot, "COMMON_PASSWORD", "secret"
+            ), patch.object(
+                zara_bot, "safe_goto", new=AsyncMock(return_value=200)
+            ), patch.object(
+                zara_bot, "handle_country_and_cookies", new=AsyncMock()
+            ), patch.object(
+                zara_bot, "_clear_stale_session_state", new=AsyncMock()
+            ), patch.object(
+                zara_bot, "_wait_for_zara_wishlist_ready", side_effect=fake_wait_ready
+            ), patch.object(
+                zara_bot, "detect_block_or_captcha", side_effect=fake_detect
+            ), patch.object(
+                zara_bot, "click_first_visible", side_effect=fake_click
+            ), patch.object(
+                zara_bot, "human_type", new=AsyncMock()
+            ), patch.object(
+                zara_bot, "_zara_dom_diagnostics", new=AsyncMock(return_value="dom=ok")
+            ), patch.object(
+                zara_bot,
+                "page_diagnostics",
+                new=AsyncMock(
+                    return_value="url=https://account.zara.com/login/two-step?foo=bar | title=Login"
+                ),
+            ), patch.object(
+                zara_bot, "clear_session_valid_marker"
+            ):
+                with redirect_stdout(buf):
+                    ok = await zara_bot.ensure_zara_login(context, page)
+
+            output = buf.getvalue()
+            self.assertFalse(ok)
+            self.assertIn("[Zara] E-posta adımı ağ teşhis", output)
+            self.assertIn("403 https://account.zara.com/api/login/email", output)
+            self.assertNotIn("token=secret", output)
+
+        asyncio.run(run())
 
 
 class _FakePage:

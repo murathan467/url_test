@@ -29,6 +29,7 @@ SESSION_SAVE_INTERVAL_SECONDS = 900
 MAX_CONSECUTIVE_ERRORS = 12
 CYCLE_TIMEOUT_SECONDS = 180
 BROWSER_RESTART_ERROR_THRESHOLD = 3
+ZARA_TAB_CONCURRENCY = 5
 
 
 def _compute_cycle_sleep(cycle_elapsed: float, refresh_interval: float | None = None) -> float:
@@ -686,6 +687,7 @@ async def ensure_zara_login(context: BrowserContext, page: Page) -> bool:
         await page.wait_for_timeout(2500)
         await handle_country_and_cookies(page)
 
+        post_monitor.reset_cycle(capture_details=True)
         login_clicked = await click_first_visible(
             page,
             [
@@ -713,6 +715,9 @@ async def ensure_zara_login(context: BrowserContext, page: Page) -> bool:
                 f"[HATA] Zara giriş sayfasında Captcha/WAF/Inditex HLP engeli çıktı "
                 f"(neden={block_reason}) -> {await _safe_page_diagnostics(page)}"
             )
+            print(
+                f"[Zara] Giriş sayfası ağ teşhis ({len(post_monitor.logs)} yanıt) -> {post_monitor.logs}"
+            )
             return False
 
         email_input = page.locator(
@@ -725,6 +730,7 @@ async def ensure_zara_login(context: BrowserContext, page: Page) -> bool:
         await human_type(email_input, COMMON_EMAIL)
         await page.wait_for_timeout(800)
 
+        post_monitor.reset_cycle(capture_details=True)
         submitted_email = await click_first_visible(
             page,
             [
@@ -758,6 +764,9 @@ async def ensure_zara_login(context: BrowserContext, page: Page) -> bool:
                 f"[HATA] E-posta adımında Captcha/WAF veya 'Bir sorun oluştu' tetiklendi "
                 f"(neden={email_block_reason}) -> {await _safe_page_diagnostics(page)}"
             )
+            print(
+                f"[Zara] E-posta adımı ağ teşhis ({len(post_monitor.logs)} yanıt) -> {post_monitor.logs}"
+            )
             return False
 
         pass_input = page.locator(
@@ -774,6 +783,9 @@ async def ensure_zara_login(context: BrowserContext, page: Page) -> bool:
                 f"[HATA] Şifre ekranına geçişte Captcha/WAF veya 'Bir sorun oluştu' tetiklendi "
                 f"(neden={post_switch_block}) -> {await _safe_page_diagnostics(page)}"
             )
+            print(
+                f"[Zara] Şifre geçişi ağ teşhis ({len(post_monitor.logs)} yanıt) -> {post_monitor.logs}"
+            )
             return False
 
         if not switched_or_ready:
@@ -781,6 +793,7 @@ async def ensure_zara_login(context: BrowserContext, page: Page) -> bool:
         await human_type(pass_input, COMMON_PASSWORD)
         await page.wait_for_timeout(800)
 
+        post_monitor.reset_cycle(capture_details=True)
         submitted_login = await click_first_visible(
             page,
             [
@@ -812,6 +825,9 @@ async def ensure_zara_login(context: BrowserContext, page: Page) -> bool:
                 f"[HATA] Şifre adımında Captcha/WAF veya 'Bir sorun oluştu' tetiklendi "
                 f"(neden={pwd_block_reason}) -> {await _safe_page_diagnostics(page)}"
             )
+            print(
+                f"[Zara] Şifre adımı ağ teşhis ({len(post_monitor.logs)} yanıt) -> {post_monitor.logs}"
+            )
             return False
 
         post_monitor.reset_cycle(capture_details=True)
@@ -833,6 +849,9 @@ async def ensure_zara_login(context: BrowserContext, page: Page) -> bool:
                 f"[HATA] Zara girişi tamamlanamadı -> {await _safe_page_diagnostics(page)} | "
                 f"auth_err={post_monitor.auth_failures}"
             )
+            print(
+                f"[Zara] Giriş sonrası ağ teşhis ({len(post_monitor.logs)} yanıt) -> {post_monitor.logs}"
+            )
             return False
 
         print("[Zara] ✅ Otomatik giriş başarılı!")
@@ -840,6 +859,10 @@ async def ensure_zara_login(context: BrowserContext, page: Page) -> bool:
         return True
     except Exception as exc:
         print(f"[HATA] Zara login hatası: {exc} -> {await _safe_page_diagnostics(page)}")
+        if post_monitor.logs:
+            print(
+                f"[Zara] Login hata ağ teşhis ({len(post_monitor.logs)} yanıt) -> {post_monitor.logs}"
+            )
         return False
     finally:
         post_monitor.stop()
@@ -1354,7 +1377,7 @@ async def run_zara_loop(context: BrowserContext, max_run_minutes: int) -> bool:
         "consecutive_empty_cycles": 0,
         "had_products_before": False,
     }
-    sem = asyncio.Semaphore(20)
+    sem = asyncio.Semaphore(ZARA_TAB_CONCURRENCY)
     loop_monitor = _ZaraNetworkMonitor(favorites_page, capture_details=True)
     completed_ok = False
 

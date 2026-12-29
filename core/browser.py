@@ -133,12 +133,13 @@ async def launch_store_browser(
         "viewport": {"width": 1920, "height": 1080},
         "locale": "tr-TR",
         "timezone_id": "Europe/Istanbul",
-        "user_agent": (
+    }
+    if store_name.lower() != "zara":
+        context_kwargs["user_agent"] = (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) "
             "Chrome/131.0.0.0 Safari/537.36"
-        ),
-    }
+        )
 
     # Ev proxy'si varsa tarayıcı bağlamına enjekte et (Zara/Mango için)
     proxy_cfg = get_proxy_config()
